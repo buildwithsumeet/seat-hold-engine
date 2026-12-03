@@ -1,0 +1,14 @@
+{
+  "name": "seat-hold-service",
+  "version": "1.0.0",
+  "description": "500-seat event hold and confirmation service with 5-minute TTL and one-seat-per-person invariant.",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

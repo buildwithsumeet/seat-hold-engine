@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>500-Seat Event Hold</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, sans-serif; color: #0f172a; background: #f8fafc; }
+    body { max-width: 680px; margin: 40px auto; padding: 0 16px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; text-align: center; }
+    .stat { background: #f1f5f9; border-radius: 8px; padding: 12px; }
+    .stat strong { display: block; font-size: 24px; }
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+    input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 15px; margin-bottom: 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    button { padding: 10px 16px; border: 0; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 14px; }
+    .primary { background: #2563eb; color: #fff; }
+    .success { background: #16a34a; color: #fff; }
+    .danger { background: #dc2626; color: #fff; }
+    .muted { background: #e2e8f0; color: #0f172a; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .log { font-family: ui-monospace, monospace; font-size: 13px; background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; min-height: 70px; white-space: pre-wrap; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #dbeafe; color: #1e40af; }
+  </style>
+</head>
+<body>
+  <h1>Event Seat Hold (500 Seats)</h1>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><strong id="available">-</strong><span>Available</span></div>
+      <div class="stat"><strong id="held">-</strong><span>Held (5m TTL)</span></div>
+      <div class="stat"><strong id="confirmed">-</strong><span>Confirmed</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <label for="userId">User ID (1 seat per person)</label>
+    <input id="userId" placeholder="e.g. sumeet" value="sumeet" />
+
+    <div class="row">
+      <button class="primary" id="holdBtn">1. Hold a Seat</button>
+      <button class="danger" id="failPayBtn" disabled>2a. Simulate Payment Fail</button>
+      <button class="success" id="payBtn" disabled>2b. Pay &amp; Confirm</button>
+      <button class="muted" id="refreshBtn">Refresh</button>
+    </div>
+
+    <p id="sessionInfo" style="margin-top:14px;font-size:14px;color:#475569;"></p>
+  </div>
+
+  <div class="card">
+    <label>Activity Log</label>
+    <div class="log" id="log">Ready.</div>
+  </div>
+
+  <script>
+    let currentSession = null;
+    let timerId = null;
+
+    const $ = (id) => document.getElementById(id);
+    const log = (msg) => { $("log").textContent = `${new Date().toLocaleTimeString()} — ${msg}\n` + $("log").textContent; };
+
+    async function refreshSeats() {
+      const res = await fetch("/seats");
+      const data = await res.json();
+      $("available").textContent = data.available;
+      $("held").textContent = data.held;
+      $("confirmed").textContent = data.confirmed;
+    }
+
+    function updateTimer() {
+      if (!currentSession) {
+        $("sessionInfo").textContent = "";
+        return;
+      }
+      const remaining = Math.max(0, Math.ceil((currentSession.expiresAt - Date.now()) / 1000));
+      $("sessionInfo").innerHTML =
+        `<span class="badge">Seat #${currentSession.seatId}</span> ` +
+        `Session: <code>${currentSession.sessionId.slice(0, 8)}...</code> — ` +
+        `Expires in <strong>${remaining}s</strong>`;
+      if (remaining === 0) {
+        clearInterval(timerId);
+        $("payBtn").disabled = true;
+        $("failPayBtn").disabled = true;
+        refreshSeats();
+      }
+    }
+
+    $("holdBtn").onclick = async () => {
+      const userId = $("userId").value.trim();
+      const res = await fetch("/holds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        log(`Hold failed (${res.status}): ${data.error}`);
+        return;
+      }
+      currentSession = data;
+      $("payBtn").disabled = false;
+      $("failPayBtn").disabled = false;
+      clearInterval(timerId);
+      updateTimer();
+      timerId = setInterval(updateTimer, 1000);
+      log(`Held Seat #${data.seatId} for '${data.userId}' (5 min window started)`);
+      refreshSeats();
+    };
+
+    async function submitPayment(paymentSuccess) {
+      if (!currentSession) return;
+      const res = await fetch("/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: currentSession.userId,
+          sessionId: currentSession.sessionId,
+          paymentSuccess,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        log(`Payment (${res.status}): ${data.error}`);
+        if (res.status === 410) {
+          currentSession = null;
+          clearInterval(timerId);
+          $("payBtn").disabled = true;
+          $("failPayBtn").disabled = true;
+          updateTimer();
+          refreshSeats();
+        }
+        return;
+      }
+      log(`Confirmed Seat #${data.seatId} for '${data.userId}'!`);
+      currentSession = null;
+      clearInterval(timerId);
+      $("payBtn").disabled = true;
+      $("failPayBtn").disabled = true;
+      $("sessionInfo").textContent = `Confirmed Seat #${data.seatId} for '${data.userId}'.`;
+      refreshSeats();
+    }
+
+    $("failPayBtn").onclick = () => submitPayment(false);
+    $("payBtn").onclick = () => submitPayment(true);
+    $("refreshBtn").onclick = refreshSeats;
+
+    refreshSeats();
+  </script>
+</body>
+</html>
