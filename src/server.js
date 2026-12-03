@@ -83,8 +83,9 @@ export function createServer(service = new SeatHoldService()) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env.PORT || 8000);
+  const host = process.env.HOST || "0.0.0.0";
   const server = createServer();
-  server.listen(port, "127.0.0.1", () => {
-    console.log(`Seat hold server listening on http://127.0.0.1:${port}`);
+  server.listen(port, host, () => {
+    console.log(`Seat hold server listening on http://${host}:${port}`);
   });
 }
